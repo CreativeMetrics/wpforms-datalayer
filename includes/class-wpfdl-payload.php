@@ -244,6 +244,15 @@ class WPFDL_Payload {
 			$label  = self::field_label( $field, $form_data );
 
 			$entries = self::field_entries( $field, $form_data, $mode !== self::PII_PLAIN && $is_pii );
+
+			// Campi lasciati vuoti: non vengono inviati (in GTM la variabile resta "undefined").
+			$entries = array_filter(
+				$entries,
+				function ( $v, $suffix ) {
+					return ! ( $v === '' || $v === null || $v === array() || ( $suffix === '_count' && $v === 0 ) );
+				},
+				ARRAY_FILTER_USE_BOTH
+			);
 			if ( empty( $entries ) ) {
 				continue;
 			}
