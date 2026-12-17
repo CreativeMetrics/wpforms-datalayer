@@ -112,7 +112,15 @@ class WPFDL_Admin {
 			WPFDL_Payload::PII_NONE   => __( 'Nessun dato personale', 'wpforms-datalayer' ),
 		);
 		?>
-		<div class="wrap">
+		<style>
+			/* Le pagine WPForms azzerano il padding di #wpcontent per l'header a tutta larghezza. */
+			.wpfdl-wrap { padding: 0 20px 40px 20px; max-width: 1200px; }
+			.wpfdl-wrap h1 { margin-top: 20px; }
+			.wpfdl-wrap .form-table th { padding-left: 0; }
+			.wpfdl-forms td { vertical-align: top; line-height: 1.9; }
+			.wpfdl-forms code { display: inline-block; margin: 0 2px 4px 0; font-size: 12px; }
+		</style>
+		<div class="wrap wpfdl-wrap">
 			<h1><?php esc_html_e( 'WPForms DataLayer & Google Tag Manager', 'wpforms-datalayer' ); ?></h1>
 
 			<h2><?php esc_html_e( '1. Impostazioni generali', 'wpforms-datalayer' ); ?></h2>
@@ -146,41 +154,65 @@ class WPFDL_Admin {
 
 			<hr>
 			<h2><?php esc_html_e( '2. Moduli', 'wpforms-datalayer' ); ?></h2>
-			<p><?php esc_html_e( 'La mappatura dei campi si configura in ogni modulo: Builder → Impostazioni → DataLayer.', 'wpforms-datalayer' ); ?></p>
-			<table class="widefat striped" style="max-width:1000px">
+			<p><?php esc_html_e( 'La mappatura dei campi si configura in ogni modulo: Builder → Impostazioni → DataLayer. I dati senza "(manuale)" sono riconosciuti in automatico. Qui vedi quale campo alimenta ciascun dato e quali chiavi conterrà il push: sono le stesse per cui il JSON crea le variabili "dl - …".', 'wpforms-datalayer' ); ?></p>
+			<table class="widefat striped wpfdl-forms">
 				<thead>
 					<tr>
-						<th><?php esc_html_e( 'Modulo', 'wpforms-datalayer' ); ?></th>
-						<th><?php esc_html_e( 'Evento', 'wpforms-datalayer' ); ?></th>
-						<th><?php esc_html_e( 'Dati personali', 'wpforms-datalayer' ); ?></th>
-						<th><?php esc_html_e( 'Campi mappati manualmente', 'wpforms-datalayer' ); ?></th>
-						<th><?php esc_html_e( 'Alias', 'wpforms-datalayer' ); ?></th>
+						<th style="width:18%"><?php esc_html_e( 'Modulo', 'wpforms-datalayer' ); ?></th>
+						<th style="width:12%"><?php esc_html_e( 'Evento', 'wpforms-datalayer' ); ?></th>
+						<th style="width:30%"><?php esc_html_e( 'Campi del modulo → dati', 'wpforms-datalayer' ); ?></th>
+						<th><?php esc_html_e( 'Chiavi nel push', 'wpforms-datalayer' ); ?></th>
 					</tr>
 				</thead>
 				<tbody>
 				<?php if ( empty( $scan['forms'] ) ) : ?>
-					<tr><td colspan="5"><?php esc_html_e( 'Nessun modulo trovato.', 'wpforms-datalayer' ); ?></td></tr>
+					<tr><td colspan="4"><?php esc_html_e( 'Nessun modulo trovato.', 'wpforms-datalayer' ); ?></td></tr>
 				<?php endif; ?>
 				<?php foreach ( $scan['forms'] as $form ) : ?>
 					<?php
-					$mapped = array();
-					foreach ( $form['settings']['map'] as $role => $field_id ) {
-						if ( $field_id !== '' && isset( $roles[ $role ] ) ) {
-							$mapped[] = $roles[ $role ][0] . ' (#' . $field_id . ')';
+					// Un campo può alimentare più dati (es. Nome -> nome completo, nome, cognome): raggruppa per campo.
+					$by_field = array();
+					foreach ( $form['sources'] as $role => $field_id ) {
+						if ( ! isset( $roles[ $role ] ) ) {
+							continue;
 						}
+						$manual                   = $form['settings']['map'][ $role ] === (string) $field_id;
+						$by_field[ $field_id ][] = '<strong>' . esc_html( $roles[ $role ][0] ) . '</strong>' . ( $manual ? ' <span class="description">(' . esc_html__( 'manuale', 'wpforms-datalayer' ) . ')</span>' : '' );
 					}
-					$aliases = array();
+					$rows = array();
+					foreach ( $by_field as $field_id => $items ) {
+						$rows[] = sprintf(
+							'%s <span class="description">(#%s)</span> → %s',
+							esc_html( WPFDL_Payload::field_label( array( 'id' => (string) $field_id ), $form['form_data'] ) ),
+							esc_html( $field_id ),
+							implode( ', ', $items )
+						);
+					}
 					foreach ( $form['settings']['aliases'] as $field_id => $alias ) {
-						$aliases[] = 'lead.' . $alias . ' (#' . $field_id . ')';
+						if ( isset( $form['form_data']['fields'][ $field_id ] ) ) {
+							$rows[] = sprintf(
+								'%s <span class="description">(#%s)</span> → <strong>lead.%s</strong> <span class="description">(%s)</span>',
+								esc_html( WPFDL_Payload::field_label( array( 'id' => (string) $field_id ), $form['form_data'] ) ),
+								esc_html( $field_id ),
+								esc_html( $alias ),
+								esc_html__( 'alias', 'wpforms-datalayer' )
+							);
+						}
 					}
 					$edit = admin_url( 'admin.php?page=wpforms-builder&view=settings&form_id=' . absint( $form['id'] ) );
 					?>
 					<tr>
-						<td><a href="<?php echo esc_url( $edit ); ?>"><?php echo esc_html( $form['title'] ); ?></a> <span class="description">#<?php echo absint( $form['id'] ); ?></span></td>
+						<td>
+							<a href="<?php echo esc_url( $edit ); ?>"><strong><?php echo esc_html( $form['title'] ); ?></strong></a> <span class="description">#<?php echo absint( $form['id'] ); ?></span><br>
+							<span class="description"><?php echo esc_html( $modes[ $form['settings']['pii_mode'] ] ); ?></span>
+						</td>
 						<td><code><?php echo esc_html( $form['settings']['event'] ); ?></code></td>
-						<td><?php echo esc_html( $modes[ $form['settings']['pii_mode'] ] ); ?></td>
-						<td><?php echo $mapped ? esc_html( implode( ', ', $mapped ) ) : '<em>' . esc_html__( 'automatico', 'wpforms-datalayer' ) . '</em>'; ?></td>
-						<td><?php echo $aliases ? esc_html( implode( ', ', $aliases ) ) : '—'; ?></td>
+						<td><?php echo $rows ? implode( '<br>', $rows ) : '<em>' . esc_html__( 'Nessun campo riconosciuto: imposta la mappatura nel modulo.', 'wpforms-datalayer' ) . '</em>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Elementi già escapati. ?></td>
+						<td>
+							<?php foreach ( $form['keys'] as $key ) : ?>
+								<code><?php echo esc_html( $key ); ?></code>
+							<?php endforeach; ?>
+						</td>
 					</tr>
 				<?php endforeach; ?>
 				</tbody>
@@ -189,7 +221,7 @@ class WPFDL_Admin {
 			<hr>
 			<h2><?php esc_html_e( '3. Esporta container per Google Tag Manager', 'wpforms-datalayer' ); ?></h2>
 			<p style="max-width:800px">
-				<?php esc_html_e( 'Genera un file JSON da importare in GTM (Amministrazione → Importa container → scegli il file → area di lavoro esistente → Unisci → Rinomina gli elementi in conflitto). Contiene: le variabili del livello dati già pronte, il trigger sugli eventi dei tuoi moduli e il tag GA4 "generate_lead". In più, se lo vuoi, la conversione Google Ads e il Pixel Meta "Lead".', 'wpforms-datalayer' ); ?>
+				<?php esc_html_e( 'Genera un file JSON da importare in GTM (Amministrazione → Importa container → scegli il file → area di lavoro esistente → Unisci → Rinomina gli elementi in conflitto). Contiene: le variabili del livello dati "dl - …", un trigger per ogni evento dei tuoi moduli (con il nome dell\'evento) e il tag "GA4 - Event - generate_lead". In più, se lo vuoi, la conversione Google Ads e il Pixel Meta "Lead".', 'wpforms-datalayer' ); ?>
 			</p>
 			<p>
 				<?php esc_html_e( 'Eventi rilevati:', 'wpforms-datalayer' ); ?>
@@ -205,7 +237,7 @@ class WPFDL_Admin {
 						<th scope="row"><label for="wpfdl-ga4"><?php esc_html_e( 'ID misurazione GA4', 'wpforms-datalayer' ); ?></label></th>
 						<td>
 							<input id="wpfdl-ga4" type="text" class="regular-text" placeholder="G-XXXXXXXXXX" name="ga4_id" value="<?php echo esc_attr( $export['ga4_id'] ); ?>">
-							<p class="description"><?php esc_html_e( 'Se lo lasci vuoto viene inserito un segnaposto da modificare in GTM nella variabile costante.', 'wpforms-datalayer' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Viene scritto direttamente nel tag. Se lo lasci vuoto viene inserito il segnaposto G-XXXXXXXXXX da sostituire in GTM.', 'wpforms-datalayer' ); ?></p>
 						</td>
 					</tr>
 					<tr>
@@ -232,7 +264,7 @@ class WPFDL_Admin {
 				printf(
 					/* translators: %s: variable name */
 					esc_html__( 'Per inviare a Google anche i dati utente hashati: in GTM crea una variabile "Dati forniti dall\'utente" (User-Provided Data), scegli "Codice" e seleziona la variabile %s. Poi, nel tag Google (o nel tag di conversione Ads), abilita "Includi dati forniti dall\'utente" e scegli quella variabile.', 'wpforms-datalayer' ),
-					'<code>' . esc_html( WPFDL_GTM_Export::PREFIX . 'user_data' ) . '</code>'
+					'<code>' . esc_html( WPFDL_GTM_Export::VAR_PREFIX . 'user_data' ) . '</code>'
 				);
 				?>
 			</p>

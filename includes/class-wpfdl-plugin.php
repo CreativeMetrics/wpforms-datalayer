@@ -48,6 +48,11 @@ class WPFDL_Plugin {
 		add_action( 'init', array( $this, 'load_textdomain' ) );
 		add_action( 'admin_notices', array( $this, 'wpforms_inactive_notice' ) );
 
+		// Copia della v2 ancora attiva (es. installata in un'altra cartella): va neutralizzata,
+		// altrimenti ogni invio produce più push e il builder mostra due sezioni DataLayer.
+		add_action( 'plugins_loaded', array( $this, 'disable_legacy_copy' ), PHP_INT_MAX );
+		add_action( 'admin_notices', array( $this, 'legacy_copy_notice' ) );
+
 		// Builder.
 		add_filter( 'wpforms_builder_settings_sections', array( $this, 'add_settings_section' ), 20 );
 		add_action( 'wpforms_form_settings_panel_content', array( $this, 'add_settings_content' ), 20 );
@@ -80,6 +85,58 @@ class WPFDL_Plugin {
 
 	public function load_textdomain() {
 		load_plugin_textdomain( 'wpforms-datalayer', false, dirname( plugin_basename( WPFDL_FILE ) ) . '/languages' );
+	}
+
+	/** @var string|null File principale della vecchia copia rilevata. */
+	private $legacy_file = null;
+
+	/**
+	 * Rimuove tutti gli hook registrati dalla v2 (classe WPForms_DataLayer_Integration),
+	 * comprese le closure definite nel suo file (es. la pulizia su "init").
+	 */
+	public function disable_legacy_copy() {
+		if ( ! class_exists( 'WPForms_DataLayer_Integration', false ) ) {
+			return;
+		}
+		$reflection        = new ReflectionClass( 'WPForms_DataLayer_Integration' );
+		$this->legacy_file = (string) $reflection->getFileName();
+
+		global $wp_filter;
+		foreach ( (array) $wp_filter as $hook_name => $hook ) {
+			if ( ! $hook instanceof WP_Hook ) {
+				continue;
+			}
+			foreach ( $hook->callbacks as $priority => $callbacks ) {
+				foreach ( $callbacks as $callback ) {
+					$fn = $callback['function'];
+					if ( is_array( $fn ) && isset( $fn[0] ) && $fn[0] instanceof WPForms_DataLayer_Integration ) {
+						remove_filter( $hook_name, $fn, $priority );
+					} elseif ( $fn instanceof Closure ) {
+						$rf = new ReflectionFunction( $fn );
+						if ( $rf->getFileName() === $this->legacy_file ) {
+							remove_filter( $hook_name, $fn, $priority );
+						}
+					}
+				}
+			}
+		}
+	}
+
+	public function legacy_copy_notice() {
+		if ( $this->legacy_file === null || ! current_user_can( 'activate_plugins' ) ) {
+			return;
+		}
+		$basename = plugin_basename( $this->legacy_file );
+		$url      = wp_nonce_url( admin_url( 'plugins.php?action=deactivate&plugin=' . rawurlencode( $basename ) ), 'deactivate-plugin_' . $basename );
+		printf(
+			'<div class="notice notice-warning"><p><strong>%1$s</strong> %2$s <code>%3$s</code>. %4$s <a href="%5$s">%6$s</a></p></div>',
+			esc_html__( 'WPForms DataLayer:', 'wpforms-datalayer' ),
+			esc_html__( 'è ancora attiva una versione precedente del plugin in', 'wpforms-datalayer' ),
+			esc_html( dirname( $basename ) ),
+			esc_html__( 'I suoi hook sono stati disattivati per evitare push doppi, ma va disattivata ed eliminata.', 'wpforms-datalayer' ),
+			esc_url( $url ),
+			esc_html__( 'Disattiva la vecchia versione', 'wpforms-datalayer' )
+		);
 	}
 
 	public function wpforms_inactive_notice() {

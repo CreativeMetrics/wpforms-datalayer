@@ -263,12 +263,15 @@ class WPFDL_Payload {
 	}
 
 	/**
-	 * Risolve i ruoli (mappatura manuale, poi auto-rilevamento).
+	 * Individua quale campo alimenta ciascun ruolo: prima la mappatura manuale,
+	 * poi (se attivo) l'auto-rilevamento per tipo di campo ed etichetta.
 	 *
-	 * @return array{values: array, pii_field_ids: string[]}
+	 * @param array $usable    Campi utilizzabili indicizzati per ID (servono almeno 'type' e 'id').
+	 * @param array $form_data Dati del modulo.
+	 * @param array $settings  Risultato di form_settings().
+	 * @return array<string, string> ruolo => ID campo.
 	 */
-	private static function resolve_roles( $usable, $form_data, $settings ) {
-		$values  = array();
+	public static function detect_sources( $usable, $form_data, $settings ) {
 		$sources = array(); // role => field id.
 		$used    = array(); // field id => true (per l'auto-rilevamento).
 
@@ -329,6 +332,121 @@ class WPFDL_Payload {
 				}
 			}
 		}
+
+		return $sources;
+	}
+
+	/**
+	 * Chiavi che il push di questo modulo conterrà, calcolate dalla sola struttura del modulo
+	 * (campi presenti, mappatura, auto-rilevamento, esclusioni e modalità dati personali).
+	 * Usato per il riepilogo in admin e per creare in GTM solo le variabili utili.
+	 *
+	 * @return array{keys: string[], sources: array<string, string>, settings: array}
+	 */
+	public static function expected_keys( $form_data ) {
+		$settings = self::form_settings( $form_data );
+		$mode     = $settings['pii_mode'];
+		$plain    = $mode === self::PII_PLAIN;
+
+		$usable = array();
+		foreach ( isset( $form_data['fields'] ) ? (array) $form_data['fields'] : array() as $id => $f ) {
+			$id   = (string) ( isset( $f['id'] ) ? $f['id'] : $id );
+			$type = isset( $f['type'] ) ? (string) $f['type'] : '';
+			if ( $type === '' || in_array( $id, $settings['exclude'], true ) || in_array( $type, self::BLOCKED_TYPES, true ) ) {
+				continue;
+			}
+			$usable[ $id ] = array(
+				'id'   => $id,
+				'type' => $type,
+			);
+		}
+
+		$sources = self::detect_sources( $usable, $form_data, $settings );
+		$roles   = array_keys( $sources );
+
+		// Nome/cognome <-> nome completo vengono derivati l'uno dall'altro.
+		if ( array_intersect( array( 'full_name', 'first_name', 'last_name' ), $roles ) ) {
+			$roles = array_unique( array_merge( $roles, array( 'full_name', 'first_name', 'last_name' ) ) );
+		}
+
+		$keys = array( 'formId', 'formTitle', 'submissionId' );
+		if ( in_array( 'value', $roles, true ) ) {
+			$keys[] = 'value';
+			$keys[] = 'currency';
+		}
+
+		foreach ( array_keys( self::roles() ) as $role ) {
+			if ( $role === 'value' || ! in_array( $role, $roles, true ) ) {
+				continue;
+			}
+			if ( $plain || ! in_array( $role, self::PII_ROLES, true ) ) {
+				$keys[] = 'lead.' . $role;
+			}
+		}
+
+		$pii_ids = array();
+		foreach ( $sources as $role => $id ) {
+			if ( in_array( $role, self::PII_ROLES, true ) ) {
+				$pii_ids[] = $id;
+			}
+		}
+		foreach ( $settings['aliases'] as $id => $alias ) {
+			$id = (string) $id;
+			if ( ! isset( $usable[ $id ] ) ) {
+				continue;
+			}
+			$is_pii = in_array( $usable[ $id ]['type'], self::PII_TYPES, true ) || $usable[ $id ]['type'] === 'address' || in_array( $id, $pii_ids, true );
+			if ( $plain || ! $is_pii ) {
+				$keys[] = 'lead.' . $alias;
+			}
+		}
+
+		if ( $mode !== self::PII_NONE && $roles ) {
+			$user_data = array();
+			if ( in_array( 'email', $roles, true ) ) {
+				$user_data[] = $plain ? 'user_data.email' : 'user_data.sha256_email_address';
+			}
+			if ( in_array( 'phone', $roles, true ) ) {
+				$user_data[] = $plain ? 'user_data.phone_number' : 'user_data.sha256_phone_number';
+			}
+			$address = false;
+			foreach ( array( 'first_name', 'last_name', 'street' ) as $r ) {
+				if ( in_array( $r, $roles, true ) ) {
+					$user_data[] = 'user_data.address.' . ( $plain ? '' : 'sha256_' ) . $r;
+					$address     = true;
+				}
+			}
+			foreach ( array( 'city', 'region', 'postal_code' ) as $r ) {
+				if ( in_array( $r, $roles, true ) ) {
+					$user_data[] = 'user_data.address.' . $r;
+					$address     = true;
+				}
+			}
+			if ( $address ) {
+				$user_data[] = 'user_data.address.country';
+			}
+			if ( $user_data ) {
+				$keys[] = 'user_data';
+				$keys   = array_merge( $keys, $user_data );
+			}
+			$keys[] = 'meta_user_data';
+		}
+
+		return array(
+			'keys'     => array_values( array_unique( $keys ) ),
+			'sources'  => $sources,
+			'settings' => $settings,
+		);
+	}
+
+	/**
+	 * Risolve i ruoli (mappatura manuale, poi auto-rilevamento).
+	 *
+	 * @return array{values: array, pii_field_ids: string[]}
+	 */
+	private static function resolve_roles( $usable, $form_data, $settings ) {
+		$values  = array();
+		$sources = self::detect_sources( $usable, $form_data, $settings );
 
 		// 3) Estrazione dei valori.
 		foreach ( $sources as $role => $id ) {
@@ -586,7 +704,7 @@ class WPFDL_Payload {
 	/**
 	 * Etichetta del campo (o "Field N").
 	 */
-	private static function field_label( $field, $form_data ) {
+	public static function field_label( $field, $form_data ) {
 		$id = $field['id'];
 		if ( ! empty( $form_data['fields'][ $id ]['label'] ) ) {
 			return sanitize_text_field( $form_data['fields'][ $id ]['label'] );

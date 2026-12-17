@@ -5,9 +5,9 @@
  *
  * Contenuto:
  *  - Cartella "WPForms DataLayer"
- *  - Variabili Livello dati per tutte le chiavi del payload (lead.*, user_data, meta_user_data, value, ...)
- *  - Trigger "Evento personalizzato" sugli eventi configurati nei moduli
- *  - Tag GA4 "generate_lead"
+ *  - Variabili Livello dati "dl - <chiave>" per tutte le chiavi del payload (lead.*, user_data, value, ...)
+ *  - Un trigger "Evento personalizzato" per ogni evento configurato nei moduli, chiamato come l'evento
+ *  - Tag "GA4 - Event - generate_lead" con l'ID di misurazione scritto nel tag (segnaposto se non indicato)
  *  - (opzionale) Tag Conversione Google Ads con orderId = submissionId
  *  - (opzionale) Tag Meta Pixel "Lead" con eventID = submissionId (deduplica con CAPI)
  *
@@ -20,17 +20,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class WPFDL_GTM_Export {
 
-	const FOLDER_NAME = 'WPForms DataLayer';
-	const PREFIX      = 'WPForms DL - ';
+	const FOLDER_NAME  = 'WPForms DataLayer';
+	const VAR_PREFIX   = 'dl - ';
+	const GA4_FAKE_ID  = 'G-XXXXXXXXXX';
 
 	private $next_id = 1;
 	private $fingerprint;
 	private $variables = array();
 
 	/**
-	 * Eventi e alias configurati in tutti i moduli WPForms del sito.
+	 * Eventi e chiavi del dataLayer effettivamente inviate dai moduli WPForms del sito.
 	 *
-	 * @return array{events: string[], aliases: string[], forms: array}
+	 * @return array{events: string[], keys: string[], forms: array}
 	 */
 	public static function scan_forms() {
 		$posts = get_posts(
@@ -43,23 +44,26 @@ class WPFDL_GTM_Export {
 			)
 		);
 
-		$events  = array();
-		$aliases = array();
-		$forms   = array();
+		$events = array();
+		$keys   = array();
+		$forms  = array();
 		foreach ( $posts as $post ) {
 			$form_data = function_exists( 'wpforms_decode' ) ? wpforms_decode( $post->post_content ) : json_decode( $post->post_content, true );
 			if ( ! is_array( $form_data ) ) {
 				continue;
 			}
 			$form_data['id'] = $post->ID;
-			$settings        = WPFDL_Payload::form_settings( $form_data );
+			$expected        = WPFDL_Payload::expected_keys( $form_data );
 
-			$events[] = $settings['event'];
-			$aliases  = array_merge( $aliases, array_values( $settings['aliases'] ) );
+			$events[] = $expected['settings']['event'];
+			$keys     = array_merge( $keys, $expected['keys'] );
 			$forms[]  = array(
-				'id'       => $post->ID,
-				'title'    => $post->post_title,
-				'settings' => $settings,
+				'id'        => $post->ID,
+				'title'     => $post->post_title,
+				'form_data' => $form_data,
+				'settings'  => $expected['settings'],
+				'sources'   => $expected['sources'],
+				'keys'      => $expected['keys'],
 			);
 		}
 
@@ -68,9 +72,9 @@ class WPFDL_GTM_Export {
 		}
 
 		return array(
-			'events'  => array_values( array_unique( $events ) ),
-			'aliases' => array_values( array_unique( $aliases ) ),
-			'forms'   => $forms,
+			'events' => array_values( array_unique( $events ) ),
+			'keys'   => array_values( array_unique( $keys ) ),
+			'forms'  => $forms,
 		);
 	}
 
@@ -103,112 +107,84 @@ class WPFDL_GTM_Export {
 		$this->next_id = 2;
 
 		// --- Variabili ---
-		$ga4_id = preg_match( '/^G-[A-Z0-9]+$/i', $opts['ga4_id'] ) ? strtoupper( $opts['ga4_id'] ) : 'G-XXXXXXXXXX';
-		$this->add_constant( 'GA4 Measurement ID', $ga4_id );
+		$ga4_id = preg_match( '/^G-[A-Z0-9]+$/i', $opts['ga4_id'] ) ? strtoupper( $opts['ga4_id'] ) : self::GA4_FAKE_ID;
 
-		$dlv = array(
-			'formId',
-			'formTitle',
-			'submissionId',
-			'entryId',
-			'value',
-			'currency',
-			'lead.email',
-			'lead.phone',
-			'lead.full_name',
-			'lead.first_name',
-			'lead.last_name',
-			'lead.company',
-			'lead.street',
-			'lead.city',
-			'lead.region',
-			'lead.postal_code',
-			'lead.country',
-			'lead.date_of_birth',
-			'lead.gender',
-			'user_data',
-			'user_data.sha256_email_address',
-			'user_data.sha256_phone_number',
-			'user_data.email',
-			'user_data.phone_number',
-			'meta_user_data',
-			'meta_user_data.em',
-			'meta_user_data.ph',
-			'formFields',
-			'formFieldsById',
-		);
-		foreach ( $scan['aliases'] as $alias ) {
-			$dlv[] = 'lead.' . $alias;
-		}
-		foreach ( array_unique( $dlv ) as $path ) {
+		// Solo le chiavi che almeno un modulo invia davvero (campi presenti, mappatura, modalità dati personali).
+		foreach ( $scan['keys'] as $path ) {
 			$this->add_dlv( $path );
 		}
 
-		// --- Trigger ---
-		$quoted  = array_map(
-			function ( $e ) {
-				return preg_quote( $e, '/' );
-			},
-			$scan['events']
-		);
-		$trigger = array(
-			'accountId'         => '0',
-			'containerId'       => '0',
-			'triggerId'         => (string) $this->next_id++,
-			'name'              => self::PREFIX . 'Invio modulo',
-			'type'              => 'CUSTOM_EVENT',
-			'customEventFilter' => array(
-				array(
-					'type'      => 'MATCH_REGEX',
-					'parameter' => array(
-						$this->p( 'TEMPLATE', 'arg0', '{{_event}}' ),
-						$this->p( 'TEMPLATE', 'arg1', '^(' . implode( '|', $quoted ) . ')$' ),
+		// --- Trigger: uno per evento, con il nome dell'evento ---
+		$triggers = array();
+		foreach ( $scan['events'] as $event ) {
+			$triggers[] = array(
+				'accountId'         => '0',
+				'containerId'       => '0',
+				'triggerId'         => (string) $this->next_id++,
+				'name'              => $event,
+				'type'              => 'CUSTOM_EVENT',
+				'customEventFilter' => array(
+					array(
+						'type'      => 'EQUALS',
+						'parameter' => array(
+							$this->p( 'TEMPLATE', 'arg0', '{{_event}}' ),
+							$this->p( 'TEMPLATE', 'arg1', $event ),
+						),
 					),
 				),
-			),
-			'fingerprint'       => $this->fingerprint,
-			'parentFolderId'    => '1',
-		);
+				'fingerprint'       => $this->fingerprint,
+				'parentFolderId'    => '1',
+			);
+		}
+		$trigger_ids = wp_list_pluck( $triggers, 'triggerId' );
 
 		// --- Tag ---
+		$has_value = in_array( 'value', $scan['keys'], true );
+		$ga4_rows  = array(
+			$this->param_row( 'form_id', $this->ref( 'formId' ) ),
+			$this->param_row( 'form_name', $this->ref( 'formTitle' ) ),
+			$this->param_row( 'lead_source', $this->ref( 'formTitle' ) ),
+		);
+		if ( $has_value ) {
+			$ga4_rows[] = $this->param_row( 'value', $this->ref( 'value' ) );
+			$ga4_rows[] = $this->param_row( 'currency', $this->ref( 'currency' ) );
+		}
+
 		$tags   = array();
 		$tags[] = $this->tag(
-			'GA4 - generate_lead',
+			'GA4 - Event - generate_lead',
 			'gaawe',
 			array(
 				$this->p( 'BOOLEAN', 'sendEcommerceData', 'false' ),
 				$this->p( 'TEMPLATE', 'eventName', 'generate_lead' ),
-				$this->p( 'TEMPLATE', 'measurementIdOverride', '{{' . self::PREFIX . 'GA4 Measurement ID}}' ),
+				$this->p( 'TEMPLATE', 'measurementIdOverride', $ga4_id ),
 				array(
 					'type' => 'LIST',
 					'key'  => 'eventSettingsTable',
-					'list' => array(
-						$this->param_row( 'form_id', $this->ref( 'formId' ) ),
-						$this->param_row( 'form_name', $this->ref( 'formTitle' ) ),
-						$this->param_row( 'lead_source', $this->ref( 'formTitle' ) ),
-						$this->param_row( 'value', $this->ref( 'value' ) ),
-						$this->param_row( 'currency', $this->ref( 'currency' ) ),
-					),
+					'list' => $ga4_rows,
 				),
 			),
-			$trigger['triggerId']
+			$trigger_ids
 		);
 
 		$ads_id = preg_replace( '/\D+/', '', (string) $opts['ads_id'] );
 		$label  = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $opts['ads_label'] );
 		if ( $ads_id !== '' && $label !== '' ) {
+			$ads_params = array(
+				$this->p( 'TEMPLATE', 'conversionId', $ads_id ),
+				$this->p( 'TEMPLATE', 'conversionLabel', $label ),
+				$this->p( 'TEMPLATE', 'orderId', $this->ref( 'submissionId' ) ),
+				$this->p( 'BOOLEAN', 'enableConversionLinker', 'true' ),
+			);
+			if ( $has_value ) {
+				$ads_params[] = $this->p( 'TEMPLATE', 'conversionValue', $this->ref( 'value' ) );
+				$ads_params[] = $this->p( 'TEMPLATE', 'currencyCode', $this->ref( 'currency' ) );
+			}
 			$tags[] = $this->tag(
-				'Google Ads - Conversione lead',
+				'Google Ads - Conversion - generate_lead',
 				'awct',
-				array(
-					$this->p( 'TEMPLATE', 'conversionId', $ads_id ),
-					$this->p( 'TEMPLATE', 'conversionLabel', $label ),
-					$this->p( 'TEMPLATE', 'conversionValue', $this->ref( 'value' ) ),
-					$this->p( 'TEMPLATE', 'currencyCode', $this->ref( 'currency' ) ),
-					$this->p( 'TEMPLATE', 'orderId', $this->ref( 'submissionId' ) ),
-					$this->p( 'BOOLEAN', 'enableConversionLinker', 'true' ),
-				),
-				$trigger['triggerId']
+				$ads_params,
+				$trigger_ids
 			);
 		}
 
@@ -217,19 +193,21 @@ class WPFDL_GTM_Export {
 				. "  (function () {\n"
 				. "    if (typeof fbq !== 'function') { return; }\n"
 				. "    var params = { content_name: " . $this->ref( 'formTitle' ) . " };\n"
-				. "    var value = " . $this->ref( 'value' ) . ";\n"
-				. "    if (value) { params.value = value; params.currency = " . $this->ref( 'currency' ) . "; }\n"
+				. ( $has_value
+					? "    var value = " . $this->ref( 'value' ) . ";\n"
+						. "    if (value) { params.value = value; params.currency = " . $this->ref( 'currency' ) . "; }\n"
+					: '' )
 				. "    fbq('track', 'Lead', params, { eventID: " . $this->ref( 'submissionId' ) . " });\n"
 				. "  })();\n"
 				. '</script>';
 			$tags[] = $this->tag(
-				'Meta Pixel - Lead',
+				'Meta Pixel - Event - Lead',
 				'html',
 				array(
 					$this->p( 'TEMPLATE', 'html', $html ),
 					$this->p( 'BOOLEAN', 'supportDocumentWrite', 'false' ),
 				),
-				$trigger['triggerId']
+				$trigger_ids
 			);
 		}
 
@@ -251,7 +229,7 @@ class WPFDL_GTM_Export {
 					'fingerprint'   => $this->fingerprint,
 				),
 				'tag'                => $tags,
-				'trigger'            => array( $trigger ),
+				'trigger'            => $triggers,
 				'variable'           => array_values( $this->variables ),
 				'folder'             => array( $folder ),
 				'builtInVariable'    => array(
@@ -288,7 +266,7 @@ class WPFDL_GTM_Export {
 	}
 
 	private function var_name( $path ) {
-		return self::PREFIX . $path;
+		return self::VAR_PREFIX . $path;
 	}
 
 	private function ref( $path ) {
@@ -314,33 +292,16 @@ class WPFDL_GTM_Export {
 		);
 	}
 
-	private function add_constant( $label, $value ) {
-		$name                     = self::PREFIX . $label;
-		$this->variables[ $name ] = array(
-			'accountId'      => '0',
-			'containerId'    => '0',
-			'variableId'     => (string) $this->next_id++,
-			'name'           => $name,
-			'type'           => 'c',
-			'parameter'      => array(
-				$this->p( 'TEMPLATE', 'value', $value ),
-			),
-			'fingerprint'    => $this->fingerprint,
-			'parentFolderId' => '1',
-			'formatValue'    => new stdClass(),
-		);
-	}
-
-	private function tag( $label, $type, $parameters, $trigger_id ) {
+	private function tag( $name, $type, $parameters, $trigger_ids ) {
 		return array(
 			'accountId'         => '0',
 			'containerId'       => '0',
 			'tagId'             => (string) $this->next_id++,
-			'name'              => self::PREFIX . $label,
+			'name'              => $name,
 			'type'              => $type,
 			'parameter'         => $parameters,
 			'fingerprint'       => $this->fingerprint,
-			'firingTriggerId'   => array( $trigger_id ),
+			'firingTriggerId'   => array_values( (array) $trigger_ids ),
 			'parentFolderId'    => '1',
 			'tagFiringOption'   => 'ONCE_PER_EVENT',
 			'monitoringMetadata' => array( 'type' => 'MAP' ),
