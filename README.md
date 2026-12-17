@@ -17,9 +17,10 @@ Funziona con WPForms Lite e Pro, con e senza invio AJAX, con messaggio di confer
    - modalità dati personali (vedi sotto);
    - campi da escludere;
    - **mappatura campi**: per ogni dato (Email, Telefono, Nome, Cognome, Città, CAP, …) scegli il campo del modulo. Se lasci "Rilevamento automatico" il plugin lo deduce dal tipo e dall'etichetta del campo;
-   - **altri campi con nome personalizzato**: una riga per campo, `ID=chiave` (es. `7=budget` → `lead.budget`).
-3. **WPForms → DataLayer & GTM → Esporta container**: inserisci l'ID GA4 (e, se vuoi, la conversione Google Ads o il Pixel Meta) e scarica il JSON.
-4. In GTM: **Amministrazione → Importa container** → scegli il file → area di lavoro esistente → **Unisci** → *Rinomina gli elementi in conflitto*. Verifica in Anteprima e pubblica.
+   - **altri campi**: scegli dal menu qualsiasi altro campo del modulo e, se vuoi, il nome della chiave (es. Budget → `lead.budget`). Se lasci vuoto il nome viene ricavato dall'etichetta ("Servizio richiesto" → `lead.servizio_richiesto`). Con "+ Aggiungi campo" puoi aggiungere fino a 20 campi.
+3. **WPForms → DataLayer & GTM**: nella tabella dei moduli controlla, per ciascun modulo, quale campo alimenta ogni dato e quali chiavi conterrà il push.
+4. **WPForms → DataLayer & GTM → Esporta container**: inserisci l'ID GA4 (e, se vuoi, la conversione Google Ads o il Pixel Meta) e scarica il JSON.
+5. In GTM: **Amministrazione → Importa container** → scegli il file → area di lavoro esistente → **Unisci** → *Rinomina gli elementi in conflitto*. Verifica in Anteprima e pubblica.
 
 ## Payload
 
@@ -35,7 +36,7 @@ Funziona con WPForms Lite e Pro, con e senza invio AJAX, con messaggio di confer
 
   lead: {                          // chiavi fisse, indipendenti dalle etichette
     company: "ACME Srl", city: "Milano", region: "MI", postal_code: "20100", country: "IT",
-    budget: "5000",                // alias personalizzati
+    budget: "5000",                // "Altri campi" scelti nel builder
     // email, phone, first_name, last_name, full_name, street, date_of_birth, gender
     // compaiono solo in modalità "In chiaro + hash"
   },
@@ -86,7 +87,7 @@ Il token vale 10 minuti e può essere usato una sola volta (transient + `admin-a
 ## Container GTM esportato
 
 - Cartella **WPForms DataLayer**.
-- Variabili livello dati `dl - <chiave>` (es. `dl - lead.email`, `dl - formTitle`) per tutte le chiavi sopra, alias inclusi.
+- Variabili livello dati `dl - <chiave>` (es. `dl - lead.email`, `dl - formTitle`) **solo per le chiavi che i tuoi moduli inviano davvero**: dipende dai campi presenti, dalla mappatura, dagli altri campi e dalla modalità dati personali.
 - Un trigger evento personalizzato per ogni evento configurato nei moduli, chiamato come l'evento (es. `wpforms_submission`).
 - Tag **GA4 - Event - generate_lead** con `form_id`, `form_name`, `lead_source`, `value`, `currency`. L'ID di misurazione è scritto nel tag (`G-XXXXXXXXXX` se non indicato).
 - (opzionale) **Google Ads - Conversion - generate_lead** con `orderId = submissionId`.

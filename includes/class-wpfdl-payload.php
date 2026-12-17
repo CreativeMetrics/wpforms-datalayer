@@ -22,6 +22,9 @@ class WPFDL_Payload {
 
 	const DEFAULT_EVENT = 'wpforms_submission';
 
+	/** Numero massimo di campi personalizzati mappabili nel builder. */
+	const CUSTOM_ROWS = 20;
+
 	/** Modalità dati personali. */
 	const PII_HASHED = 'hashed';
 	const PII_PLAIN  = 'plain';
@@ -80,6 +83,16 @@ class WPFDL_Payload {
 	}
 
 	/**
+	 * Nome chiave sicuro per GTM: minuscolo, senza accenti, solo lettere, numeri e _.
+	 */
+	public static function alias_key( $text ) {
+		// Prima i simboli (€, %, ...) diventano separatori, poi si tolgono gli accenti dalle lettere.
+		$text = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', (string) $text );
+		$text = strtolower( remove_accents( $text ) );
+		return substr( trim( preg_replace( '/[^a-z0-9]+/', '_', $text ), '_' ), 0, 40 );
+	}
+
+	/**
 	 * Legge e normalizza le impostazioni del modulo.
 	 */
 	public static function form_settings( $form_data ) {
@@ -108,11 +121,27 @@ class WPFDL_Payload {
 			$map[ $role ] = isset( $s[ $key ] ) && ctype_digit( (string) $s[ $key ] ) ? (string) $s[ $key ] : '';
 		}
 
+		// Campi personalizzati: righe "campo -> nome chiave" del builder.
+		// Se il nome è vuoto si usa l'etichetta del campo (es. "Servizio richiesto" -> servizio_richiesto).
 		$aliases = array();
+		for ( $i = 1; $i <= self::CUSTOM_ROWS; $i++ ) {
+			$field_id = isset( $s[ 'datalayer_custom_field_' . $i ] ) ? (string) $s[ 'datalayer_custom_field_' . $i ] : '';
+			if ( $field_id === '' || ! ctype_digit( $field_id ) || isset( $aliases[ $field_id ] ) ) {
+				continue;
+			}
+			$key = isset( $s[ 'datalayer_custom_key_' . $i ] ) ? self::alias_key( $s[ 'datalayer_custom_key_' . $i ] ) : '';
+			if ( $key === '' ) {
+				$label = isset( $form_data['fields'][ $field_id ]['label'] ) ? $form_data['fields'][ $field_id ]['label'] : '';
+				$key   = self::alias_key( $label );
+			}
+			$aliases[ $field_id ] = $key !== '' ? $key : 'field_' . $field_id;
+		}
+
+		// Compatibilità: vecchia casella di testo "ID=chiave" (versioni 3.0.0 di sviluppo).
 		if ( ! empty( $s['datalayer_aliases'] ) ) {
 			foreach ( preg_split( '/[\r\n,;]+/', (string) $s['datalayer_aliases'] ) as $line ) {
-				if ( preg_match( '/^\s*(\d+)\s*[=:]\s*([A-Za-z0-9_\- ]+?)\s*$/', $line, $m ) ) {
-					$alias = trim( preg_replace( '/[^a-z0-9_]+/', '_', strtolower( $m[2] ) ), '_' );
+				if ( preg_match( '/^\s*(\d+)\s*[=:]\s*(.+?)\s*$/u', $line, $m ) && ! isset( $aliases[ $m[1] ] ) ) {
+					$alias = self::alias_key( $m[2] );
 					if ( $alias !== '' ) {
 						$aliases[ $m[1] ] = $alias;
 					}

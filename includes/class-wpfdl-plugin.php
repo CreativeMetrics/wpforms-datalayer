@@ -232,17 +232,7 @@ class WPFDL_Plugin {
 			);
 		}
 
-		wpforms_panel_field(
-			'textarea',
-			'settings',
-			'datalayer_aliases',
-			$form_data,
-			esc_html__( 'Altri campi con nome personalizzato', 'wpforms-datalayer' ),
-			array(
-				'rows'    => 4,
-				'tooltip' => esc_html__( 'Una riga per campo nel formato ID=chiave. Esempio: "7=servizio" pubblica il valore del campo 7 in lead.servizio. Le chiavi vengono incluse anche nel JSON per GTM.', 'wpforms-datalayer' ),
-			)
-		);
+		$this->render_custom_fields( $form_data );
 
 		wpforms_panel_field(
 			'checkbox',
@@ -253,6 +243,95 @@ class WPFDL_Plugin {
 		);
 
 		echo '</div>';
+	}
+
+	/**
+	 * Righe "Campo del modulo → nome chiave" per i campi personalizzati, con pulsante "Aggiungi".
+	 */
+	private function render_custom_fields( $form_data ) {
+		$types = array( 'text', 'textarea', 'select', 'radio', 'checkbox', 'number', 'number-slider', 'hidden', 'email', 'phone', 'name', 'address', 'date-time', 'url', 'rating', 'net_promoter_score', 'likert_scale', 'gdpr-checkbox', 'payment-single', 'payment-select', 'payment-multiple', 'payment-checkbox', 'payment-total', 'richtext', 'ranking', 'file-upload' );
+		// Migrazione della vecchia casella "ID=chiave": le voci diventano righe del nuovo menu
+		// (al salvataggio la casella sparisce, quindi vanno riportate qui per non perderle).
+		if ( ! empty( $form_data['settings']['datalayer_aliases'] ) ) {
+			$aliases = WPFDL_Payload::form_settings( $form_data )['aliases'];
+			for ( $i = 1; $i <= WPFDL_Payload::CUSTOM_ROWS; $i++ ) {
+				unset( $form_data['settings'][ 'datalayer_custom_field_' . $i ], $form_data['settings'][ 'datalayer_custom_key_' . $i ] );
+			}
+			$i = 1;
+			foreach ( $aliases as $field_id => $key ) {
+				if ( $i > WPFDL_Payload::CUSTOM_ROWS ) {
+					break;
+				}
+				$form_data['settings'][ 'datalayer_custom_field_' . $i ] = (string) $field_id;
+				$form_data['settings'][ 'datalayer_custom_key_' . $i ]   = $key;
+				$i++;
+			}
+			unset( $form_data['settings']['datalayer_aliases'] );
+		}
+		$s = isset( $form_data['settings'] ) ? (array) $form_data['settings'] : array();
+
+		// Mostra le righe compilate più una vuota.
+		$last = 0;
+		for ( $i = 1; $i <= WPFDL_Payload::CUSTOM_ROWS; $i++ ) {
+			if ( ! empty( $s[ 'datalayer_custom_field_' . $i ] ) || ( isset( $s[ 'datalayer_custom_field_' . $i ] ) && $s[ 'datalayer_custom_field_' . $i ] === '0' ) ) {
+				$last = $i;
+			}
+		}
+		$visible = min( WPFDL_Payload::CUSTOM_ROWS, $last + 1 );
+
+		echo '<div class="wpforms-panel-content-section-title" style="margin-top:30px">' . esc_html__( 'Altri campi', 'wpforms-datalayer' ) . '</div>';
+		echo '<p class="wpforms-alert wpforms-alert-info" style="margin-bottom:20px">' . esc_html__( 'Aggiungi qualsiasi altro campo del modulo (servizio richiesto, budget, sede…). Il valore viene pubblicato in lead.<nome chiave> e il JSON per GTM crea la variabile "dl - lead.<nome chiave>". Se lasci vuoto il nome chiave viene ricavato dall\'etichetta del campo.', 'wpforms-datalayer' ) . '</p>';
+		echo '<div class="wpfdl-custom-fields">';
+
+		for ( $i = 1; $i <= WPFDL_Payload::CUSTOM_ROWS; $i++ ) {
+			$first = $i === 1;
+			echo '<div class="wpfdl-custom-row" style="display:' . ( $i <= $visible ? 'flex' : 'none' ) . ';gap:16px;align-items:flex-end">';
+			echo '<div style="flex:1">';
+			wpforms_panel_field(
+				'select',
+				'settings',
+				'datalayer_custom_field_' . $i,
+				$form_data,
+				$first ? esc_html__( 'Campo del modulo', 'wpforms-datalayer' ) : '',
+				array(
+					'field_map'   => $types,
+					'placeholder' => esc_html__( '— Seleziona un campo —', 'wpforms-datalayer' ),
+				)
+			);
+			echo '</div><div style="flex:1">';
+			wpforms_panel_field(
+				'text',
+				'settings',
+				'datalayer_custom_key_' . $i,
+				$form_data,
+				$first ? esc_html__( 'Nome chiave (lead.…)', 'wpforms-datalayer' ) : '',
+				array(
+					'placeholder' => esc_attr__( 'automatico dall\'etichetta', 'wpforms-datalayer' ),
+				)
+			);
+			echo '</div></div>';
+		}
+
+		echo '<p style="margin:10px 0 30px"><button type="button" class="wpforms-btn wpforms-btn-sm wpforms-btn-light-grey wpfdl-add-row"' . ( $visible >= WPFDL_Payload::CUSTOM_ROWS ? ' style="display:none"' : '' ) . '>+ ' . esc_html__( 'Aggiungi campo', 'wpforms-datalayer' ) . '</button></p>';
+		echo '</div>';
+		?>
+		<script>
+			( function () {
+				var wrap = document.querySelector( '.wpfdl-custom-fields' );
+				if ( ! wrap ) { return; }
+				wrap.querySelector( '.wpfdl-add-row' ).addEventListener( 'click', function () {
+					var rows = wrap.querySelectorAll( '.wpfdl-custom-row' );
+					for ( var i = 0; i < rows.length; i++ ) {
+						if ( rows[ i ].style.display === 'none' ) {
+							rows[ i ].style.display = 'flex';
+							if ( i === rows.length - 1 ) { this.style.display = 'none'; }
+							return;
+						}
+					}
+				} );
+			} )();
+		</script>
+		<?php
 	}
 
 	/* ---------------------------------------------------------------------
