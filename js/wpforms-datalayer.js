@@ -24,7 +24,10 @@
 		formFieldsById: undefined,
 		value: undefined,
 		currency: undefined,
-		entryId: undefined
+		entryId: undefined,
+		stepNumber: undefined,
+		stepName: undefined,
+		stepTotal: undefined
 	};
 
 	var pushed = {};
@@ -75,6 +78,7 @@
 	/* ---------- 1. AJAX ---------- */
 
 	var ajaxBound = false;
+	var stepsDone = {};
 
 	function bindAjax() {
 		if (ajaxBound || !window.jQuery) {
@@ -85,6 +89,39 @@
 			var data = response && response.data;
 			if (data && data.datalayer) {
 				push(data.datalayer, data.datalayer_debug);
+			}
+		});
+
+		// Moduli a più pagine: un evento per ogni step completato (solo avanzando, una volta per step).
+		window.jQuery(document).on('wpformsPageChange', function (e, page, $form, action) {
+			if (action !== 'next' || !$form || !$form.length) {
+				return;
+			}
+			var formId = parseInt($form.attr('data-formid'), 10);
+			var steps = window.wpformsDataLayerSteps && window.wpformsDataLayerSteps[formId];
+			var completed = parseInt(page, 10) - 1;
+			if (!steps || !(completed >= 1)) {
+				return;
+			}
+			stepsDone[formId] = stepsDone[formId] || {};
+			if (stepsDone[formId][completed]) {
+				return;
+			}
+			stepsDone[formId][completed] = true;
+
+			var payload = {
+				event: steps.event,
+				formId: formId,
+				formTitle: steps.formTitle,
+				stepNumber: completed,
+				stepName: steps.titles[completed - 1] || '',
+				stepTotal: steps.titles.length
+			};
+			window.dataLayer = window.dataLayer || [];
+			window.dataLayer.push(RESET);
+			window.dataLayer.push(payload);
+			if (steps.debug) {
+				window.console && console.log('[WPForms DataLayer] step:', payload);
 			}
 		});
 	}

@@ -73,6 +73,20 @@ I campi in "ID campi da escludere" e i campi carta di credito o password non ven
 - **Data di nascita**: `YYYYMMDD` per Meta. Viene usato il timestamp calcolato da WPForms o il formato data del campo.
 - **Importi**: viene usato `amount_raw` di WPForms. Le stringhe come "1.234,56 €" sono gestite.
 
+## Moduli a più pagine (step)
+
+Il push finale `wpforms_submission` contiene i campi di **tutte** le pagine. In più, a ogni step completato (pulsante "Avanti") parte:
+
+```js
+{ event: "wpforms_step", formId: 26, formTitle: "Preventivo", stepNumber: 1, stepName: "Contatti", stepTotal: 3 }
+```
+
+- Parte una sola volta per step: tornando indietro e poi avanti non si ripete.
+- `stepName` è il titolo della pagina impostato nel separatore di pagina (vuoto se non impostato).
+- L'ultimo step non ha un evento proprio: si chiude con l'invio (`wpforms_submission`).
+- Non contiene dati personali. Si disattiva per singolo modulo nel builder ("Non inviare gli eventi degli step").
+- Il container GTM esportato aggiunge il trigger `wpforms_step`, le variabili `dl - stepNumber`, `dl - stepName` e `dl - stepTotal` e il tag **GA4 - Event - form_step**. In GA4 puoi costruire un'esplorazione a imbuto: `form_step` (step 1, 2, …) → `generate_lead`.
+
 ## Come viene consegnato il payload
 
 | Invio | Consegna |

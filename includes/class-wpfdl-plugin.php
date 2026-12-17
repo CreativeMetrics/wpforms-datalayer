@@ -64,6 +64,7 @@ class WPFDL_Plugin {
 
 		// Frontend.
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_scripts' ) );
+		add_action( 'wpforms_frontend_output', array( $this, 'output_steps_config' ), 5, 1 );
 		add_action( 'wp_ajax_wpfdl_pending', array( $this, 'ajax_get_pending' ) );
 		add_action( 'wp_ajax_nopriv_wpfdl_pending', array( $this, 'ajax_get_pending' ) );
 	}
@@ -212,6 +213,17 @@ class WPFDL_Plugin {
 			esc_html__( 'Modalità debug (console del browser)', 'wpforms-datalayer' ),
 			array(
 				'tooltip' => esc_html__( 'Mostra il payload nella console del browser. Da disattivare in produzione.', 'wpforms-datalayer' ),
+			)
+		);
+
+		wpforms_panel_field(
+			'checkbox',
+			'settings',
+			'datalayer_steps_disable',
+			$form_data,
+			esc_html__( 'Non inviare gli eventi degli step (moduli a più pagine)', 'wpforms-datalayer' ),
+			array(
+				'tooltip' => esc_html__( 'Nei moduli con interruzioni di pagina, a ogni step completato viene pushato l\'evento "wpforms_step" con stepNumber, stepName e stepTotal (nessun dato personale). Utile per vedere in quale step gli utenti abbandonano.', 'wpforms-datalayer' ),
 			)
 		);
 
@@ -480,6 +492,32 @@ class WPFDL_Plugin {
 	/* ---------------------------------------------------------------------
 	 * Frontend
 	 * ------------------------------------------------------------------- */
+
+	/**
+	 * Configurazione degli step per i moduli a più pagine (titoli e totale), letta dal JS
+	 * all'evento wpformsPageChange. Stampata accanto al modulo, quindi funziona anche in cache.
+	 */
+	public function output_steps_config( $form_data ) {
+		if ( empty( $form_data['id'] ) ) {
+			return;
+		}
+		$settings = WPFDL_Payload::form_settings( $form_data );
+		$titles   = WPFDL_Payload::step_titles( $form_data );
+		if ( ! $settings['steps'] || empty( $titles ) ) {
+			return;
+		}
+		$config = array(
+			'event'     => WPFDL_Payload::STEP_EVENT,
+			'formTitle' => isset( $form_data['settings']['form_title'] ) ? sanitize_text_field( WPFDL_Payload::decode_entities( $form_data['settings']['form_title'] ) ) : '',
+			'titles'    => $titles,
+			'debug'     => (bool) $settings['debug'],
+		);
+		printf(
+			'<script>window.wpformsDataLayerSteps=window.wpformsDataLayerSteps||{};window.wpformsDataLayerSteps[%d]=%s;</script>',
+			absint( $form_data['id'] ),
+			wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		);
+	}
 
 	/**
 	 * Lo script (vanilla JS, ~2 KB, defer) è caricato su tutte le pagine perché deve funzionare

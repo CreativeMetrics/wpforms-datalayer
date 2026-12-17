@@ -31,7 +31,7 @@ class WPFDL_GTM_Export {
 	/**
 	 * Eventi e chiavi del dataLayer effettivamente inviate dai moduli WPForms del sito.
 	 *
-	 * @return array{events: string[], keys: string[], forms: array}
+	 * @return array{events: string[], keys: string[], forms: array, steps: bool}
 	 */
 	public static function scan_forms() {
 		$posts = get_posts(
@@ -44,9 +44,10 @@ class WPFDL_GTM_Export {
 			)
 		);
 
-		$events = array();
-		$keys   = array();
-		$forms  = array();
+		$events   = array();
+		$keys     = array();
+		$forms    = array();
+		$any_step = false;
 		foreach ( $posts as $post ) {
 			$form_data = function_exists( 'wpforms_decode' ) ? wpforms_decode( $post->post_content ) : json_decode( $post->post_content, true );
 			if ( ! is_array( $form_data ) ) {
@@ -55,6 +56,8 @@ class WPFDL_GTM_Export {
 			$form_data['id'] = $post->ID;
 			$expected        = WPFDL_Payload::expected_keys( $form_data );
 
+			$steps    = $expected['settings']['steps'] ? count( WPFDL_Payload::step_titles( $form_data ) ) : 0;
+			$any_step = $any_step || $steps > 0;
 			$events[] = $expected['settings']['event'];
 			$keys     = array_merge( $keys, $expected['keys'] );
 			$forms[]  = array(
@@ -64,6 +67,7 @@ class WPFDL_GTM_Export {
 				'settings'  => $expected['settings'],
 				'sources'   => $expected['sources'],
 				'keys'      => $expected['keys'],
+				'steps'     => $steps,
 			);
 		}
 
@@ -75,6 +79,7 @@ class WPFDL_GTM_Export {
 			'events' => array_values( array_unique( $events ) ),
 			'keys'   => array_values( array_unique( $keys ) ),
 			'forms'  => $forms,
+			'steps'  => $any_step,
 		);
 	}
 
@@ -208,6 +213,53 @@ class WPFDL_GTM_Export {
 					$this->p( 'BOOLEAN', 'supportDocumentWrite', 'false' ),
 				),
 				$trigger_ids
+			);
+		}
+
+		// --- Step dei moduli a più pagine ---
+		if ( $scan['steps'] ) {
+			foreach ( array( 'stepNumber', 'stepName', 'stepTotal' ) as $path ) {
+				$this->add_dlv( $path );
+			}
+			$step_trigger = array(
+				'accountId'         => '0',
+				'containerId'       => '0',
+				'triggerId'         => (string) $this->next_id++,
+				'name'              => WPFDL_Payload::STEP_EVENT,
+				'type'              => 'CUSTOM_EVENT',
+				'customEventFilter' => array(
+					array(
+						'type'      => 'EQUALS',
+						'parameter' => array(
+							$this->p( 'TEMPLATE', 'arg0', '{{_event}}' ),
+							$this->p( 'TEMPLATE', 'arg1', WPFDL_Payload::STEP_EVENT ),
+						),
+					),
+				),
+				'fingerprint'       => $this->fingerprint,
+				'parentFolderId'    => '1',
+			);
+			$triggers[] = $step_trigger;
+			$tags[]     = $this->tag(
+				'GA4 - Event - form_step',
+				'gaawe',
+				array(
+					$this->p( 'BOOLEAN', 'sendEcommerceData', 'false' ),
+					$this->p( 'TEMPLATE', 'eventName', 'form_step' ),
+					$this->p( 'TEMPLATE', 'measurementIdOverride', $ga4_id ),
+					array(
+						'type' => 'LIST',
+						'key'  => 'eventSettingsTable',
+						'list' => array(
+							$this->param_row( 'form_id', $this->ref( 'formId' ) ),
+							$this->param_row( 'form_name', $this->ref( 'formTitle' ) ),
+							$this->param_row( 'step_number', $this->ref( 'stepNumber' ) ),
+							$this->param_row( 'step_name', $this->ref( 'stepName' ) ),
+							$this->param_row( 'step_total', $this->ref( 'stepTotal' ) ),
+						),
+					),
+				),
+				array( $step_trigger['triggerId'] )
 			);
 		}
 

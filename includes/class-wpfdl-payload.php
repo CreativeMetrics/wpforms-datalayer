@@ -22,6 +22,9 @@ class WPFDL_Payload {
 
 	const DEFAULT_EVENT = 'wpforms_submission';
 
+	/** Evento pushato a ogni step completato nei moduli a più pagine. */
+	const STEP_EVENT = 'wpforms_step';
+
 	/** Numero massimo di campi personalizzati mappabili nel builder. */
 	const CUSTOM_ROWS = 20;
 
@@ -97,6 +100,32 @@ class WPFDL_Payload {
 	}
 
 	/**
+	 * Step di un modulo a più pagine: titoli delle pagine nell'ordine.
+	 * In WPForms il separatore "top" contiene il titolo della prima pagina e ogni separatore
+	 * "normale" quello della pagina che segue; il separatore "bottom" chiude il modulo.
+	 *
+	 * @return string[] Titoli (stringa vuota se non impostato); array vuoto se il modulo ha una sola pagina.
+	 */
+	public static function step_titles( $form_data ) {
+		$titles = array( '' );
+		$breaks = 0;
+		foreach ( isset( $form_data['fields'] ) ? (array) $form_data['fields'] : array() as $field ) {
+			if ( ! isset( $field['type'] ) || $field['type'] !== 'pagebreak' ) {
+				continue;
+			}
+			$position = isset( $field['position'] ) ? (string) $field['position'] : '';
+			$title    = isset( $field['title'] ) ? sanitize_text_field( self::decode_entities( $field['title'] ) ) : '';
+			if ( $position === 'top' ) {
+				$titles[0] = $title;
+			} elseif ( $position !== 'bottom' ) {
+				$titles[] = $title;
+				$breaks++;
+			}
+		}
+		return $breaks > 0 ? $titles : array();
+	}
+
+	/**
 	 * Nome chiave sicuro per GTM: minuscolo, senza accenti, solo lettere, numeri e _.
 	 */
 	public static function alias_key( $text ) {
@@ -169,6 +198,7 @@ class WPFDL_Payload {
 			'exclude'    => $exclude,
 			'debug'      => ! empty( $s['datalayer_debug'] ),
 			'autodetect' => empty( $s['datalayer_disable_autodetect'] ),
+			'steps'      => empty( $s['datalayer_steps_disable'] ),
 			'map'        => $map,
 			'aliases'    => $aliases,
 		);

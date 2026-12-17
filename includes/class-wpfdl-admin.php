@@ -205,6 +205,14 @@ class WPFDL_Admin {
 						<td>
 							<a href="<?php echo esc_url( $edit ); ?>"><strong><?php echo esc_html( $form['title'] ); ?></strong></a> <span class="description">#<?php echo absint( $form['id'] ); ?></span><br>
 							<span class="description"><?php echo esc_html( $modes[ $form['settings']['pii_mode'] ] ); ?></span>
+							<?php if ( ! empty( $form['steps'] ) ) : ?>
+								<br><span class="description">
+								<?php
+								/* translators: %d: number of steps */
+								printf( esc_html__( '%d step → evento wpforms_step', 'wpforms-datalayer' ), absint( $form['steps'] ) );
+								?>
+								</span>
+							<?php endif; ?>
 						</td>
 						<td><code><?php echo esc_html( $form['settings']['event'] ); ?></code></td>
 						<td><?php echo $rows ? implode( '<br>', $rows ) : '<em>' . esc_html__( 'Nessun campo riconosciuto: imposta la mappatura nel modulo.', 'wpforms-datalayer' ) . '</em>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Elementi già escapati. ?></td>
