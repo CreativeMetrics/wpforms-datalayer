@@ -83,11 +83,25 @@ class WPFDL_Payload {
 	}
 
 	/**
+	 * WPForms salva alcuni valori con entità HTML (es. "&#36;20.00" per gli importi, "&amp;" nelle scelte):
+	 * nel dataLayer servono i caratteri veri. Ricorsivo sugli array.
+	 */
+	public static function decode_entities( $value ) {
+		if ( is_array( $value ) ) {
+			return array_map( array( __CLASS__, 'decode_entities' ), $value );
+		}
+		if ( ! is_string( $value ) || strpos( $value, '&' ) === false ) {
+			return $value;
+		}
+		return html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
+
+	/**
 	 * Nome chiave sicuro per GTM: minuscolo, senza accenti, solo lettere, numeri e _.
 	 */
 	public static function alias_key( $text ) {
 		// Prima i simboli (€, %, ...) diventano separatori, poi si tolgono gli accenti dalle lettere.
-		$text = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', (string) $text );
+		$text = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', self::decode_entities( (string) $text ) );
 		$text = strtolower( remove_accents( $text ) );
 		return substr( trim( preg_replace( '/[^a-z0-9]+/', '_', $text ), '_' ), 0, 40 );
 	}
@@ -193,7 +207,7 @@ class WPFDL_Payload {
 			}
 			$field['type'] = $type;
 			$field['id']   = $id;
-			$usable[ $id ] = $field;
+			$usable[ $id ] = self::decode_entities( $field );
 		}
 
 		$resolved = self::resolve_roles( $usable, $form_data, $settings );
@@ -266,7 +280,10 @@ class WPFDL_Payload {
 			if ( isset( $entries[''] ) ) {
 				$by_id[ 'field_' . $id ] = $entries[''];
 				if ( isset( $settings['aliases'][ $id ] ) && ! isset( $lead[ $settings['aliases'][ $id ] ] ) ) {
-					$lead[ $settings['aliases'][ $id ] ] = $entries[''];
+					// Campi pagamento: in lead va il numero (20), non la stringa formattata ("$20.00").
+					$lead[ $settings['aliases'][ $id ] ] = isset( $entries['_numeric'] ) && strpos( $field['type'], 'payment-' ) === 0
+						? $entries['_numeric']
+						: $entries[''];
 				}
 			}
 		}
@@ -745,10 +762,10 @@ class WPFDL_Payload {
 	public static function field_label( $field, $form_data ) {
 		$id = $field['id'];
 		if ( ! empty( $form_data['fields'][ $id ]['label'] ) ) {
-			return sanitize_text_field( $form_data['fields'][ $id ]['label'] );
+			return sanitize_text_field( self::decode_entities( $form_data['fields'][ $id ]['label'] ) );
 		}
 		if ( ! empty( $field['name'] ) ) {
-			return sanitize_text_field( $field['name'] );
+			return sanitize_text_field( self::decode_entities( $field['name'] ) );
 		}
 		return 'Field ' . $id;
 	}
