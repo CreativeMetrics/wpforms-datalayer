@@ -20,7 +20,8 @@ Funziona con WPForms Lite e Pro, con e senza invio AJAX, con messaggio di confer
    - **altri campi**: scegli dal menu qualsiasi altro campo del modulo e, se vuoi, il nome della chiave (es. Budget → `lead.budget`). Se lasci vuoto il nome viene ricavato dall'etichetta ("Servizio richiesto" → `lead.servizio_richiesto`). Con "+ Aggiungi campo" puoi aggiungere fino a 20 campi.
 3. **WPForms → DataLayer & GTM**: nella tabella dei moduli controlla, per ciascun modulo, quale campo alimenta ogni dato e quali chiavi conterrà il push.
 4. **WPForms → DataLayer & GTM → Esporta container**: inserisci l'ID GA4 (e, se vuoi, la conversione Google Ads o il Pixel Meta) e scarica il JSON.
-5. In GTM: **Amministrazione → Importa container** → scegli il file → area di lavoro esistente → **Unisci** → *Rinomina gli elementi in conflitto*. Verifica in Anteprima e pubblica.
+5. In GTM: **Amministrazione → Importa container** → scegli il file → area di lavoro esistente → **Unisci** → *Sovrascrivi gli elementi in conflitto*. Verifica in Anteprima e pubblica.
+   Il file è unico per tutto il sito e contiene le variabili di tutti i moduli: se cambi la mappatura di un modulo, riscaricalo e reimportalo. Attenzione: "Sovrascrivi" riporta allo stato originale anche i tag del file che avevi modificato in GTM.
 
 ## Payload
 

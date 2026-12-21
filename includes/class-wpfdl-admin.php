@@ -229,12 +229,25 @@ class WPFDL_Admin {
 			<hr>
 			<h2><?php esc_html_e( '3. Esporta container per Google Tag Manager', 'wpforms-datalayer' ); ?></h2>
 			<p style="max-width:800px">
-				<?php esc_html_e( 'Genera un file JSON da importare in GTM (Amministrazione → Importa container → scegli il file → area di lavoro esistente → Unisci → Rinomina gli elementi in conflitto). Contiene: le variabili del livello dati "dl - …", un trigger per ogni evento dei tuoi moduli (con il nome dell\'evento) e il tag "GA4 - Event - generate_lead". In più, se lo vuoi, la conversione Google Ads e il Pixel Meta "Lead".', 'wpforms-datalayer' ); ?>
+				<?php esc_html_e( 'Genera un file JSON da importare in GTM (Amministrazione → Importa container → scegli il file → area di lavoro esistente → Unisci → Sovrascrivi gli elementi in conflitto). Contiene: le variabili del livello dati "dl - …", un trigger per ogni evento dei tuoi moduli (con il nome dell\'evento) e il tag "GA4 - Event - generate_lead". In più, se lo vuoi, la conversione Google Ads e il Pixel Meta "Lead".', 'wpforms-datalayer' ); ?>
 			</p>
 			<p>
 				<?php esc_html_e( 'Eventi rilevati:', 'wpforms-datalayer' ); ?>
 				<?php foreach ( $scan['events'] as $event ) : ?>
 					<code><?php echo esc_html( $event ); ?></code>
+				<?php endforeach; ?>
+			</p>
+			<p style="max-width:1000px">
+				<?php esc_html_e( 'Il file è unico per tutto il sito: contiene le variabili di tutti i moduli qui sopra. Se cambi la mappatura di un modulo, scarica di nuovo il file e reimportalo (Unisci → Sovrascrivi gli elementi in conflitto). Variabili che verranno create:', 'wpforms-datalayer' ); ?>
+				<br>
+				<?php
+				$wpfdl_vars = $scan['keys'];
+				if ( ! empty( $scan['steps'] ) ) {
+					$wpfdl_vars = array_merge( $wpfdl_vars, array( 'stepNumber', 'stepName', 'stepTotal' ) );
+				}
+				foreach ( $wpfdl_vars as $wpfdl_key ) :
+					?>
+					<code><?php echo esc_html( WPFDL_GTM_Export::VAR_PREFIX . $wpfdl_key ); ?></code>
 				<?php endforeach; ?>
 			</p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">

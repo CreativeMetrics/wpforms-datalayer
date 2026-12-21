@@ -535,6 +535,14 @@ class WPFDL_Payload {
 
 		// 3) Estrazione dei valori.
 		foreach ( $sources as $role => $id ) {
+			if ( in_array( $role, array( 'first_name', 'last_name' ), true ) && self::is_full_name_source( $id, $usable[ $id ], $sources ) ) {
+				// Un unico campo con nome e cognome insieme: lo tratta come nome completo (diviso più sotto).
+				$full = sanitize_text_field( (string) ( $usable[ $id ]['value'] ?? '' ) );
+				if ( $full !== '' && empty( $values['full_name'] ) ) {
+					$values['full_name'] = $full;
+				}
+				continue;
+			}
 			$v = self::role_value( $role, $usable[ $id ], $form_data );
 			if ( $v !== '' && $v !== null ) {
 				$values[ $role ] = $v;
@@ -571,6 +579,18 @@ class WPFDL_Payload {
 			'values'        => $values,
 			'pii_field_ids' => array_values( array_unique( $pii_ids ) ),
 		);
+	}
+
+	/**
+	 * True se il campo usato per nome/cognome contiene in realtà nome e cognome insieme:
+	 * - campo Nome di WPForms in formato "semplice" (first/last vuoti, tutto in value);
+	 * - campo di altro tipo (testo, nascosto) mappato sia su Nome sia su Cognome.
+	 */
+	private static function is_full_name_source( $id, $field, $sources ) {
+		if ( $field['type'] === 'name' ) {
+			return ( $field['first'] ?? '' ) === '' && ( $field['last'] ?? '' ) === '';
+		}
+		return isset( $sources['first_name'], $sources['last_name'] ) && (string) $sources['first_name'] === (string) $sources['last_name'];
 	}
 
 	/**
